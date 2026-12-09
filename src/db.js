@@ -12,7 +12,13 @@ const ca = process.env.DB_SSL_CA_FILE ? readFileSync(process.env.DB_SSL_CA_FILE,
 export const pool = new pg.Pool({
   connectionString: url,
   ssl: isLocal ? false : (ca ? { ca } : true),
+  // Opening a new encrypted connection to the hosted database costs several network round trips.
+  // Keep idle connections for 5 minutes (instead of 10 seconds) so most requests reuse a warm one.
+  idleTimeoutMillis: 5 * 60_000,
+  keepAlive: true,
 });
+// A database that closes an idle connection must not crash the server: log it, the pool opens a new one.
+pool.on('error', (err) => console.error('Idle database connection closed:', err.message));
 
 // Run one query. ALWAYS pass user input in `params` ($1, $2...) - never glue it into the SQL text.
 export const query = (text, params) => pool.query(text, params);

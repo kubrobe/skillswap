@@ -1,5 +1,5 @@
 import {
-  api, h, $, icon, requireLogin, renderShell, loadCategories, say, skillSelect, tier, skillTile, emptyState, toast,
+  api, h, $, icon, requireLogin, renderShell, loadCategories, getCatalog, say, skillSelect, tier, skillTile, emptyState, toast,
   sectionTitle, stagger,
 } from '/app.js';
 
@@ -7,7 +7,7 @@ await requireLogin();
 renderShell();
 await loadCategories();
 
-const catalog = await api('GET', '/api/skills');
+const catalog = await getCatalog();
 const box = $('#content');
 const LEVELS = ['beginner', 'intermediate', 'advanced'];
 

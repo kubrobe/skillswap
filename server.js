@@ -14,6 +14,7 @@ import { googleRoutes } from './src/google.js';
 import { telegramLoginRoutes } from './src/telegram-login.js';
 import { applyMigrations } from './src/migrations.js';
 import { HttpError } from './src/validate.js';
+import { serviceWorkerScript } from './src/sw.js';
 
 const app = express();
 app.set('trust proxy', 1);   // behind Render's proxy, so secure cookies and client info work
@@ -46,6 +47,12 @@ app.use(compression({
   filter: (req, res) => !String(res.getHeader('Content-Type') || '').includes('text/event-stream') && compression.filter(req, res),
 }));
 
+// The service worker (keeps pages, CSS, JS and fonts on the phone). Always re-checked, so deploys reach phones.
+app.get('/sw.js', (_req, res) => {
+  res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
+  res.send(serviceWorkerScript());
+});
+
 // Static files FIRST: pages, CSS, JS, fonts and icons do not need to know who is logged in, so they are
 // sent without the session lookup in the database (one database round trip saved on every file).
 const ONE_YEAR = 365 * 24 * 3600;
@@ -57,6 +64,11 @@ app.use(express.static(path.join(__dirname, 'public'), {
     else res.set('Cache-Control', 'no-cache');                                                                    // HTML: always ask (cheap 304)
   },
 }));
+
+// The server starts answering at once (pages, CSS and JS need no database). API requests that arrive while
+// the database is still being updated wait for that update to finish (see the bottom of this file).
+let dbReady = Promise.resolve();
+app.use('/api', (_req, _res, next) => { dbReady.then(() => next()); });
 
 app.use(express.json({ limit: '20kb' }));
 app.use(cookieParser());
@@ -95,14 +107,12 @@ app.use((err, _req, res, _next) => {
 
 const PORT = process.env.PORT || 3000;
 if (process.env.NODE_ENV !== 'test') {
-  // Update the database first (a second or two), then start answering requests.
-  // If the update fails, the server still starts and logs why.
-  applyMigrations()
+  // If the database update fails, the server still runs and logs why.
+  // Listen first: after Render wakes the server up, the page itself shows while the database update runs.
+  dbReady = applyMigrations()
     .then(() => console.log('Database schema up to date'))
-    .catch((e) => console.error('Database update failed:', e.message))
-    .finally(() => {
-      app.listen(PORT, () => console.log(`SkillSwap running on http://localhost:${PORT}`));
-      startTelegram();
-    });
+    .catch((e) => console.error('Database update failed:', e.message));
+  app.listen(PORT, () => console.log(`SkillSwap running on http://localhost:${PORT}`));
+  dbReady.then(() => startTelegram());
 }
 export default app;

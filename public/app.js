@@ -1,9 +1,23 @@
 // Shared helpers used by every page. Plain JavaScript modules, no framework.
 import { icon, iconSvg, skillIconId, categoryClass, categoryOfIcon, iconForEmoji } from '/js/icons.js';
+import { startMotion, tabPill } from '/js/motion.js';
 export { icon, iconSvg, skillIconId, categoryClass, iconForEmoji };
+
+// Requests a page needs are started the moment this file runs (see startPageData below), all at the same
+// time instead of one after another. When the page then asks for the same address, it gets that answer.
+const early = new Map();   // GET address -> promise, handed out once
+function startEarly(url) {
+  const p = request('GET', url);
+  p.catch(() => {});       // a page that never asks (or redirects to /login) must not log an error
+  early.set(url, p);
+}
 
 // Talk to the server. Throws an Error with the server's message if something goes wrong.
 export async function api(method, url, body) {
+  if (method === 'GET' && early.has(url)) { const p = early.get(url); early.delete(url); return p; }
+  return request(method, url, body);
+}
+async function request(method, url, body) {
   const res = await fetch(url, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : {},
@@ -42,11 +56,22 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export const firstName = (name = '') => name.trim().split(/\s+/)[0] || name;
 
+// The last logged-in person (name, id, city) and credit balance are kept in this browser, so the top bar
+// shows them in the very first frame. The server is still asked every time; this is only for display.
+const ME_KEY = 'skillswap-me', CREDITS_KEY = 'skillswap-credits';
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+export const cachedMe = () => store.get(ME_KEY);
+
 // Redirect to /login when nobody is logged in; otherwise return the user.
 let currentUser = null;
 export async function requireLogin() {
   const { user } = await api('GET', '/api/me');
-  if (!user) { location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`; return new Promise(() => {}); }
+  store.set(ME_KEY, user ? { id: user.id, display_name: user.display_name, city: user.city } : null);
+  if (!user) {
+    store.set(CREDITS_KEY, null); location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`; return new Promise(() => {}); }
   currentUser = user;
   return user;
 }
@@ -248,6 +273,7 @@ function openLive() {
 export function setCredits(n) {
   const el = $('.credits .num');
   if (!el || el.textContent === String(n)) return;
+  store.set(CREDITS_KEY, n);
   el.textContent = String(n);
   el.parentElement.classList.remove('bump'); void el.offsetWidth; el.parentElement.classList.add('bump');
 }
@@ -255,6 +281,7 @@ function bumpCredits(amount) {
   const n = $('.credits .num');
   if (!n || !amount) return;
   n.textContent = String((Number(n.textContent) || 0) + amount);
+  store.set(CREDITS_KEY, Number(n.textContent));
   n.parentElement.classList.remove('bump'); void n.offsetWidth; n.parentElement.classList.add('bump');
 }
 
@@ -311,16 +338,19 @@ function makeBell() {
 }
 
 // Credits of the time bank (shared with the Android app: one hour taught = one credit).
+// Only the balance is asked for (a tiny request), not the whole /sync.
 function makeCredits() {
-  const n = h('span', { class: 'num' }, '…');
+  const last = store.get(CREDITS_KEY);
+  const n = h('span', { class: 'num' }, last == null ? '…' : String(last));
   const a = h('a', { class: 'credits', href: '/profile#wallet', title: 'Your time bank credits', 'aria-label': 'Time bank credits' }, icon('coin'), n);
-  getSync().then((s) => {
-    if (!s || !s.wallet) { a.classList.add('hidden'); return; }
-    n.textContent = s.wallet.balance;
-    a.setAttribute('aria-label', `${s.wallet.balance} time bank credits`);
-  });
+  api('GET', '/api/mobile/credits').then(({ balance }) => {
+    store.set(CREDITS_KEY, balance);
+    if (n.textContent !== String(balance)) { n.textContent = balance; if (last != null) bumpChip(a); }
+    a.setAttribute('aria-label', `${balance} time bank credits`);
+  }).catch(() => a.classList.add('hidden'));
   return a;
 }
+function bumpChip(a) { a.classList.remove('bump'); void a.offsetWidth; a.classList.add('bump'); }
 
 export function themeButton(cls = 'icon-btn') {
   const b = h('button', { class: cls, type: 'button' });
@@ -349,7 +379,10 @@ function buildShell() {
   const active = PARENT[here] || here;
   const navActive = NAV.some(([, items]) => items.some(([href]) => href === here)) ? here : active;
   document.body.dataset.page = here;   // lets the CSS pick a layout per page
-  const logout = async () => { try { await api('POST', '/api/logout'); } finally { location.href = '/'; } };
+  const logout = async () => {
+    store.set(ME_KEY, null); store.set(CREDITS_KEY, null);
+    try { await api('POST', '/api/logout'); } finally { location.href = '/'; }
+  };
   const close = () => document.body.classList.remove('nav-open');
   const open = () => { document.body.classList.add('nav-open'); $('.sidebar a')?.focus(); };
 
@@ -378,23 +411,65 @@ function buildShell() {
 
   document.body.prepend(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), topbar, sidebar, h('div', { class: 'scrim', onclick: close }));
   document.body.append(tabbar);
+  tabPill(tabbar);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   // Going back with the browser's back button can restore a page with the drawer still open
   addEventListener('pageshow', close);
   loadCategories();
-  openLive();
+  // The live stream keeps one connection open for good: open it after the page's own data has arrived
+  if (document.readyState === 'complete') setTimeout(openLive, 400);
+  else addEventListener('load', () => setTimeout(openLive, 400), { once: true });
   shell = { meSlot, avatarSlot };
+  const last = cachedMe();
+  if (last) fillMe(last);           // last visit's name and avatar, replaced if the server says otherwise
+}
+
+function fillMe(u) {
+  const key = `${u.id}|${u.display_name}|${u.city || ''}`;
+  if (shell.filled === key) return;
+  shell.filled = key;
+  shell.meSlot.replaceChildren(h('a', { class: 'me-card', href: '/profile' }, avatar(u.display_name, u.id, 'sm'),
+    h('div', {}, h('b', {}, u.display_name), h('span', {}, u.city || 'Member'))));
+  shell.avatarSlot.replaceChildren(avatar(u.display_name, u.id, 'sm', '/profile'));
 }
 
 export function renderShell() {
   if (!shell) buildShell();
-  if (currentUser && !shell.filled) {
-    shell.filled = true;
-    shell.meSlot.replaceWith(h('a', { class: 'me-card', href: '/profile' }, avatar(currentUser.display_name, currentUser.id, 'sm'),
-      h('div', {}, h('b', {}, currentUser.display_name), h('span', {}, currentUser.city || 'Member'))));
-    shell.avatarSlot.replaceWith(avatar(currentUser.display_name, currentUser.id, 'sm', '/profile'));
-  }
+  if (currentUser) fillMe(currentUser);
 }
 
-// Logged-in pages (<body class="app">): draw the shell right away.
-if (document.body?.classList.contains('app')) buildShell();
+// What each page asks the server for, started at once (see api() above). The addresses must be exactly the
+// ones the page's own script uses; if one differs nothing breaks, the page simply asks again.
+function startPageData() {
+  const path = location.pathname.replace(/\.html$/, '').replace(/\/$/, '') || '/';
+  const qs = new URLSearchParams(location.search);
+  const id = Number(qs.get('id'));
+  const uid = cachedMe()?.id;
+  const PAGES = {
+    '/dashboard': () => ['/api/matches', '/api/exchanges', '/api/me/offers', '/api/me/requests', uid && `/api/members/${uid}/reviews`, '/api/mobile/sync'],
+    '/browse': () => {
+      const p = new URLSearchParams({ q: (qs.get('q') || '').trim(), category: qs.get('category') || '' });
+      if (!p.get('category')) p.delete('category');
+      if (!p.get('q')) p.delete('q');
+      return ['/api/stats/popular-skills', `/api/members?${p}`];
+    },
+    '/skills': () => ['/api/me/offers', '/api/me/requests'],
+    '/lessons': () => ['/api/mobile/sync'],
+    '/exchanges': () => ['/api/exchanges'],
+    '/messages': () => ['/api/conversations'],
+    '/notifications': () => ['/api/notifications'],
+    '/profile': () => ['/api/me/profile', '/api/me/availability', '/api/mobile/sync', '/api/mobile/achievements', '/api/mobile/telegram'],
+    '/community': () => ['/api/mobile/impact', '/api/mobile/sync'],
+    '/leaderboard': () => ['/api/mobile/achievements'],
+    '/insights': () => ['/api/stats/demand', '/api/stats/activity'],
+    '/galaxy': () => ['/api/mobile/galaxy'],
+    '/member': () => [`/api/members/${id}`, `/api/members/${id}/reviews`, `/api/members/${id}/availability`, id !== uid && '/api/me/offers'],
+    '/chat': () => [`/api/exchanges/${id}/messages`],
+    '/workspace': () => [`/api/exchanges/${id}/workspace`],
+  };
+  for (const url of ['/api/me', '/api/skills', ...(PAGES[path]?.() || [])]) if (url) startEarly(url);
+}
+
+// Logged-in pages (<body class="app">): start every request the page needs, then draw the shell right away.
+if (document.body?.classList.contains('app')) { startPageData(); buildShell(); }
+startMotion();

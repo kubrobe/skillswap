@@ -18,7 +18,19 @@ export async function createSessionToken(userId) {
   return { token, expires };
 }
 
-export const deleteSession = (token) => query('DELETE FROM sessions WHERE token_hash = $1', [sha256(token)]);
+// Every API call needs to know who is logged in. Asking the database each time costs a round trip to the
+// hosted database on every request, so the answer is remembered for 30 seconds (in this server's memory).
+// Logging out and changing your profile clear it at once.
+const SESSION_CACHE_MS = 30_000;
+const sessionCache = new Map();   // token hash -> { user, until }
+export function forgetUser(userId) {
+  for (const [k, v] of sessionCache) if (v.user?.id === userId) sessionCache.delete(k);
+}
+
+export const deleteSession = (token) => {
+  sessionCache.delete(sha256(token));
+  return query('DELETE FROM sessions WHERE token_hash = $1', [sha256(token)]);
+};
 
 export async function startSession(res, userId) {
   const { token, expires } = await createSessionToken(userId);
@@ -42,11 +54,21 @@ export async function loadUser(req, _res, next) {
   try {
     const token = sessionToken(req);
     if (token) {
+      const key = sha256(token);
+      const hit = sessionCache.get(key);
+      if (hit && hit.until > Date.now()) { req.user = hit.user ? { ...hit.user } : null; return next(); }
       const r = await query(
-        `SELECT u.id, u.email, p.display_name, p.city, p.bio
+        `SELECT u.id, u.email, p.display_name, p.city, p.bio, s.expires_at
            FROM sessions s JOIN users u ON u.id = s.user_id JOIN profiles p ON p.user_id = u.id
-          WHERE s.token_hash = $1 AND s.expires_at > now()`, [sha256(token)]);
-      req.user = r.rows[0] || null;
+          WHERE s.token_hash = $1 AND s.expires_at > now()`, [key]);
+      const row = r.rows[0];
+      const user = row ? { id: row.id, email: row.email, display_name: row.display_name, city: row.city, bio: row.bio } : null;
+      // Only valid sessions are remembered, and never past the moment they expire
+      if (user) {
+        if (sessionCache.size > 5000) sessionCache.clear();
+        sessionCache.set(key, { user, until: Math.min(Date.now() + SESSION_CACHE_MS, new Date(row.expires_at).getTime()) });
+      }
+      req.user = user ? { ...user } : null;
     }
     next();
   } catch (e) { next(e); }

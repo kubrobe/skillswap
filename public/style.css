@@ -964,3 +964,144 @@ body.call-page { margin: 0; background: #0b0d11; color: #fff; min-height: 100vh;
 .call-btn:disabled { opacity: .35; cursor: default; }
 .call-local.screen { transform: none; object-fit: contain; background: #000; }   /* my shared screen: not mirrored, not cropped */
 .call-leave { background: #ef5350; }
+
+/* =====================================================================
+   Spacing and layout fixes (December 2026 audit)
+   ===================================================================== */
+/* a.card-link sets display:block, which beat the side-by-side layout of chat rows and notifications */
+a.card-link.convo, a.card-link.notif { display: flex; }
+/* Search box and the category chips under it */
+.input-icon + .row, .input-icon + .chips { margin-top: 12px; }
+/* Tabs row (Lessons, Swaps) and what follows it */
+.row:has(> .tabs) { margin-bottom: 14px; }
+/* Sidebar items no longer touch each other */
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+/* Timeline dots sit exactly on the line */
+.timeline .dot { left: -12px; }
+/* Card titles wrap to two lines instead of "Bobur wants to s..." */
+.card-head h3 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
+.card-head > .chip { flex: none; }
+/* Level picker: three equal buttons on one row on phones */
+.seg { display: flex; flex-wrap: nowrap; }
+.seg button { flex: 1 1 0; min-width: 0; justify-content: center; padding: 0 8px; white-space: nowrap; }
+@media (min-width: 640px) { .seg { display: inline-flex; } .seg button { flex: 0 0 auto; padding: 0 14px; } }
+/* @username check: no empty gap while there is nothing to say */
+.name-check:empty { min-height: 0; margin: 0; }
+/* Laptop sidebar: profile, theme and log out always visible at the bottom */
+@media (min-width: 1024px) {
+  .sidebar { padding-bottom: 0; }
+  .side-foot { position: sticky; bottom: 0; padding-bottom: 16px; background: var(--bg-2); }
+  /* Narrow pages (Messages, Notifications) keep the title in the same place as every other page */
+  .page.narrow { max-width: 1120px; }
+  .page.narrow > #content { max-width: 760px; }
+}
+@media (min-width: 1024px) and (max-height: 820px) {
+  .nav-link { min-height: 36px; }
+  .nav-group { margin-bottom: 8px; }
+  .sidebar .brand { padding-bottom: 10px; }
+}
+/* Landing page on phones: the floating bubbles stay inside the screen and never cover text */
+@media (max-width: 639px) {
+  .demo .f1 { right: 8px; }
+  .demo .f2 { position: static; justify-self: end; margin: -2px 6px 0 0; }
+}
+
+/* =====================================================================
+   Motion (December 2026). Only transform and opacity move; js/motion.js adds the classes.
+   ===================================================================== */
+:root { --spring: cubic-bezier(.34, 1.56, .64, 1); --out: cubic-bezier(.16, 1, .3, 1); }
+
+/* Page header slides in with every page */
+.page-head > div:first-child { animation: head-in .55s var(--out) both; }
+.page-head .page-actions { animation: head-in .55s var(--out) .08s both; }
+@keyframes head-in { from { opacity: 0; transform: translateY(12px); } }
+
+/* Cards: a spring in the entrance, so they settle instead of just stopping */
+.rise { animation: rise-spring .6s var(--out) both; }
+@keyframes rise-spring { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* Scroll reveal */
+.reveal { opacity: 0; transform: translateY(26px) scale(.985); transition: opacity .6s var(--out), transform .7s var(--out); }
+.reveal.in { opacity: 1; transform: none; }
+
+/* Welcome banner: a slow light sweep across the gold, and the stat tiles pop in one by one */
+.welcome::after { content: ""; position: absolute; inset: -20% auto -20% 0; width: 40%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 236, 190, .16), transparent);
+  transform: translateX(-120%) skewX(-12deg); animation: sheen 7s var(--ease) 1s infinite; }
+@keyframes sheen { 0% { transform: translateX(-120%) skewX(-12deg); } 30%, 100% { transform: translateX(380%) skewX(-12deg); } }
+.welcome h1, .welcome > p { animation: head-in .6s var(--out) both; }
+.welcome > p { animation-delay: .08s; }
+.welcome-stats > * { animation: pop-in .55s var(--spring) both; }
+.welcome-stats > *:nth-child(1) { animation-delay: .12s; } .welcome-stats > *:nth-child(2) { animation-delay: .19s; }
+.welcome-stats > *:nth-child(3) { animation-delay: .26s; } .welcome-stats > *:nth-child(4) { animation-delay: .33s; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
+.stat-grid > .stat { animation: pop-in .55s var(--spring) both; }
+.stat-grid > .stat:nth-child(2) { animation-delay: .06s; } .stat-grid > .stat:nth-child(3) { animation-delay: .12s; } .stat-grid > .stat:nth-child(4) { animation-delay: .18s; }
+
+/* Cards you can open lift with a soft gold glow (laptops); the glow is a layer that fades in, not a moving shadow */
+@media (hover: hover) {
+  a.card-link::before, a.callout::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+    box-shadow: 0 18px 40px -18px rgba(224, 180, 76, .45), 0 0 0 1px rgba(224, 180, 76, .35); transition: opacity .25s; }
+  a.card-link:hover::before, a.callout:hover::before { opacity: 1; }
+  a.callout { position: relative; }
+  a.card-link:hover, a.callout:hover { transform: translateY(-4px); }
+  a.card-link, a.callout { transition: transform .35s var(--spring), border-color .2s; }
+  .btn-primary::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .45) 50%, transparent 70%); transform: translateX(-110%); }
+  .btn-primary { position: relative; overflow: hidden; }
+  .btn-primary:hover::after { transform: translateX(110%); transition: transform .7s var(--ease); }
+  .callout > .icon:last-child { transition: transform .3s var(--spring); }
+  a.callout:hover > .icon:last-child { transform: translateX(4px); }
+}
+
+/* Press: buttons spring back after a tap; a ripple spreads from the finger */
+.btn, button.chip, .tabbar a { transition: transform .35s var(--spring), background-color .15s, border-color .15s, color .15s, box-shadow .2s; }
+.btn:active, button.chip:active { transform: scale(.95); transition-duration: .08s; }
+.has-ripple { position: relative; overflow: hidden; isolation: isolate; }
+.ripple { position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, rgba(224, 180, 76, .35), transparent 65%);
+  transform: scale(0); animation: ripple .6s var(--out) forwards; }
+.btn-primary .ripple { background: radial-gradient(circle, rgba(255, 255, 255, .55), transparent 65%); z-index: 0; }
+@keyframes ripple { to { transform: scale(1); opacity: 0; } }
+
+/* Chips you switch on pop a little */
+button.chip[aria-pressed="true"] { animation: chip-pop .35s var(--spring); }
+@keyframes chip-pop { 40% { transform: scale(1.08); } }
+.tabs button[aria-selected="true"] { animation: chip-pop .35s var(--spring); }
+
+/* Tab bar: one gold pill glides between tabs; the icon of the active tab hops */
+.tabbar.has-pill { position: fixed; }
+.tabbar.has-pill a[aria-current="page"] { background: transparent; }
+.tab-pill { position: absolute; z-index: 0; top: 6px; bottom: 6px; left: 0; border-radius: 16px; pointer-events: none;
+  background: rgba(224, 180, 76, .14); box-shadow: inset 0 0 0 1px rgba(224, 180, 76, .22); }
+.tab-pill.moving { transition: transform .5s var(--spring), width .4s var(--out); }
+.tabbar a { position: relative; z-index: 1; }
+.tabbar a[aria-current="page"] .icon { animation: hop .5s var(--spring) .15s both; }
+@keyframes hop { 40% { transform: translateY(-4px) scale(1.12); } }
+
+/* Sidebar: the gold bar of the active item grows in */
+.nav-link[aria-current="page"] { position: relative; box-shadow: none; }
+.nav-link[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--gold);
+  transform-origin: center; animation: grow .45s var(--spring) both; }
+.nav-link .icon { transition: color .15s, transform .25s var(--spring); }
+.nav-link:hover .icon { transform: scale(1.12); }
+
+/* Toasts spring up; the notification badge pops when it changes */
+.toast { transition: opacity .25s, transform .45s var(--spring); }
+.badge:not(.hidden) { animation: pop-in .4s var(--spring); }
+.credits.bump { animation: bump .6s var(--spring); }
+
+/* Avatars and skill tiles in lists arrive with a small turn */
+.rise .avatar, .rise > .stile, .rise .card-head > .stile { animation: avatar-in .6s var(--spring) both; animation-delay: inherit; }
+@keyframes avatar-in { from { transform: scale(.6) rotate(-12deg); opacity: 0; } }
+
+/* Landing page: headline words rise, the gold words shimmer once, the demo cards float in */
+.hero h1, .hero .lead, .hero .cta, .hero .trust { animation: head-in .8s var(--out) both; }
+.hero .lead { animation-delay: .1s; } .hero .cta { animation-delay: .18s; } .hero .trust { animation-delay: .26s; }
+.hero .demo > .card { animation: pop-in .8s var(--spring) both; }
+.hero .demo > .card:nth-of-type(1) { animation-delay: .25s; } .hero .demo > .card:nth-of-type(2) { animation-delay: .4s; }
+
+/* Motion off */
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1; transform: none; }
+  .welcome::after, .ripple { display: none; }
+}

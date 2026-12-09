@@ -1,5 +1,5 @@
 import {
-  api, h, $, icon, requireLogin, renderShell, loadCategories, skillChip, avatar, emptyState, skeleton, stagger,
+  api, h, $, icon, requireLogin, renderShell, loadCategories, getCatalog, skillChip, avatar, emptyState, skeleton, stagger,
   categoryClass,
 } from '/app.js';
 import { categoryIconId } from '/js/icons.js';
@@ -8,7 +8,7 @@ const me = await requireLogin();
 renderShell();
 await loadCategories();
 
-const [skills, popular] = await Promise.all([api('GET', '/api/skills'), api('GET', '/api/stats/popular-skills')]);
+const [skills, popular] = await Promise.all([getCatalog(), api('GET', '/api/stats/popular-skills')]);
 const categories = [...new Map(skills.map((s) => [s.category_id, s.category]))];
 
 // Remember the last search in the address bar, so "Back" from a member page returns to the same results.

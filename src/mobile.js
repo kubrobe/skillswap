@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 // without internet. GET /api/mobile/sync returns that whole snapshot in one request.
 import bcrypt from 'bcryptjs';
 import { query, withTransaction } from './db.js';
-import { createSessionToken, deleteSession, requireAuth, sessionToken } from './auth.js';
+import { createSessionToken, deleteSession, requireAuth, sessionToken, forgetUser } from './auth.js';
 import { HttpError, cleanEmail, cleanPassword, cleanText, cleanId } from './validate.js';
 import { openStream, broadcastChanged, notify, notifyAllExcept, sendCredit, broadcastActivity } from './live.js';
 import { aiPlan, templatePlan, dayName } from './plan.js';
@@ -515,6 +515,12 @@ export function mobileRoutes(app) {
     res.json({ ok: true });
   });
 
+  // Just the balance, for the credits chip in the website's top bar (the full /sync runs about 8 queries).
+  app.get('/api/mobile/credits', requireAuth, async (req, res) => {
+    await giveWelcome({ query }, req.user.id);
+    res.json({ balance: await balanceOf({ query }, req.user.id) });
+  });
+
   app.get('/api/mobile/sync', requireAuth, async (req, res) => {
     const [data, rooms] = await Promise.all([snapshot(req.user.id), myRooms(req.user.id)]);
     res.json({ user: data.users.find((u) => u.id === req.user.id), ...data, rooms });
@@ -534,6 +540,7 @@ export function mobileRoutes(app) {
         [req.user.id, name, bio]);
       await saveProfileExtras(db, req.user.id, extras);
     });
+    forgetUser(req.user.id);
     res.json({ user: await mobileMe(req.user.id) });
     if (extras.username || name) later(() => broadcastChanged());     // other phones show the new @username / name
   };

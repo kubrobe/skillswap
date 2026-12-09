@@ -34,6 +34,11 @@
   if (!first && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) first = 'light';
   apply(first === 'light' ? 'light' : 'dark');
   window.skillswapTheme = { toggle: toggle, makeButton: makeButton };
+  // Service worker: keeps pages, CSS, JS and fonts on this device so moving between pages is instant.
+  // Registered after the page has loaded, so it never slows down the first visit.
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+  }
   document.addEventListener('DOMContentLoaded', function () {
     var slot = document.querySelector('[data-theme-slot]');
     if (slot) slot.appendChild(makeButton());

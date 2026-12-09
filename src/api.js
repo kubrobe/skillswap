@@ -1,6 +1,6 @@
 // Main API: profile, skills, search, matching, exchanges.
 import { query, withTransaction } from './db.js';
-import { requireAuth } from './auth.js';
+import { requireAuth, forgetUser } from './auth.js';
 import { HttpError, cleanChoice, cleanId, cleanText } from './validate.js';
 import { mongo, mongoEnabled } from './mongo.js';
 import { notify } from './notify.js';
@@ -70,6 +70,7 @@ export function apiRoutes(app) {
       await db.query('UPDATE profiles SET display_name=$1, city=$2, bio=$3 WHERE user_id=$4', [name, city || null, bio, req.user.id]);
       await saveProfileExtras(db, req.user.id, extras);
     });
+    forgetUser(req.user.id);   // the next request sees the new name and city
     res.json({ ok: true });
   });
 

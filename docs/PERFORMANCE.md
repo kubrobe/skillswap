@@ -67,3 +67,43 @@ while pressed instead. The grey tap flash on Android is removed.
 
 Known, not changed: `tests/mobile.test.js` "weekly leaderboard" can fail after running `npm test` many times
 without `npm run db:reset`, because earlier test teachers fill this week's board.
+
+## Second pass (December 2026): loading order, service worker, motion
+
+Measured with Chrome on a phone-sized screen with **250 ms added to every network round trip** (about Tashkent to a
+US server). The server itself answers in about 2 ms, so these times are almost all waiting for the network.
+
+| Page | Before | After |
+|---|---|---|
+| Messages | 1.6 s | 0.35 s |
+| Swaps | 1.1–1.6 s | 0.35 s |
+| Lessons | 1.2–1.6 s | 0.4 s |
+| My skills | 1.6 s | 0.35 s |
+| First paint (top bar, tab bar) | ~600 ms | ~80 ms |
+
+**Why it was slow:** every page asked the server four times *in a row*: the page, then "who is logged in?",
+then the skill list, then its own data. Each step waited for the previous one. Every page also downloaded the whole
+`/api/mobile/sync` (about 8 database queries) only to show the credits number in the top bar.
+
+**What changed**
+1. **All requests at once.** `app.js` knows which addresses each page needs (`startPageData()`) and starts them the moment it runs; when the page's script asks for the same address it gets that answer (`api()` hands each one out once).
+2. **Tiny credits request.** `GET /api/mobile/credits` returns only the balance. The last name, avatar and balance are kept in the browser, so the top bar is complete in the first frame.
+3. **Service worker** (`src/sw.js` builds `/sw.js`, the browser code is `src/sw-worker.js`). Pages, CSS, JavaScript and fonts are kept on the phone; only `/api/...` data travels. Every deploy that changes a file changes its fingerprint, so phones download the new version once. Emergency switch: `SW_DISABLED=1` makes every phone remove it.
+4. **Login check remembered for 30 s** on the server (`loadUser` in `src/auth.js`), cleared at once on log out or a profile change. Before, every API call asked the database first.
+5. **Warm database connections:** idle connections are kept 5 minutes instead of 10 seconds (a new encrypted connection to Supabase costs several round trips), and a dropped idle connection is logged instead of crashing the server.
+6. **Listen first, update the database after.** After Render wakes the server up, pages are served immediately; API calls wait only until the schema update is done.
+7. The live event stream opens after the page's data, so it never takes a connection the page needs.
+
+**Motion** (`public/js/motion.js` + the "Motion" block at the end of `style.css`): page headers slide in, cards rise with
+a spring, cards below the screen rise in as you scroll, the tab bar's gold pill glides from the previous tab to the new
+one, a ripple spreads from your finger, cards lift and glow on laptops, the welcome banner has a slow light sweep. Only
+`transform` and `opacity` are animated, and nothing moves with "reduce motion" switched on.
+
+**Layout fixes:** chat rows and notifications were stacked (a CSS rule for tappable cards overrode their row layout);
+search box and category chips touched; sidebar items touched; timeline dots were 4 px off the line; swap titles were cut
+("Bobur wants to s..."); the level picker wrapped onto two rows on phones; on 768 px-high laptops Log out was hidden;
+the landing page's floating bubbles covered text on phones; Messages and Notifications titles jumped sideways on laptops.
+
+**Not code:** Render's free plan sleeps after 15 idle minutes (30–60 s to wake). A free pinger (UptimeRobot,
+cron-job.org) opening `/api/stats/popular-skills` every 10 minutes keeps it awake. Put the Render service in the same
+region as the Supabase database.
