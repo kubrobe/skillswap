@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { query, withTransaction } from './db.js';
-import { HttpError, cleanEmail, cleanPassword, cleanText } from './validate.js';
+import { HttpError, cleanEmail, cleanPassword, cleanText, limit } from './validate.js';
 
 const COOKIE = 'skillswap_session';
 const SESSION_DAYS = 7;
@@ -23,6 +23,7 @@ export async function createSessionToken(userId) {
 // Logging out and changing your profile clear it at once.
 const SESSION_CACHE_MS = 30_000;
 const sessionCache = new Map();   // token hash -> { user, until }
+const lookups = new Map();        // token hash -> the lookup that is running (shared by requests arriving together)
 export function forgetUser(userId) {
   for (const [k, v] of sessionCache) if (v.user?.id === userId) sessionCache.delete(k);
 }
@@ -57,10 +58,13 @@ export async function loadUser(req, _res, next) {
       const key = sha256(token);
       const hit = sessionCache.get(key);
       if (hit && hit.until > Date.now()) { req.user = hit.user ? { ...hit.user } : null; return next(); }
-      const r = await query(
-        `SELECT u.id, u.email, p.display_name, p.city, p.bio, s.expires_at
-           FROM sessions s JOIN users u ON u.id = s.user_id JOIN profiles p ON p.user_id = u.id
-          WHERE s.token_hash = $1 AND s.expires_at > now()`, [key]);
+      if (!lookups.has(key)) {
+        lookups.set(key, query(
+          `SELECT u.id, u.email, p.display_name, p.city, p.bio, s.expires_at
+             FROM sessions s JOIN users u ON u.id = s.user_id JOIN profiles p ON p.user_id = u.id
+            WHERE s.token_hash = $1 AND s.expires_at > now()`, [key]).finally(() => lookups.delete(key)));
+      }
+      const r = await lookups.get(key);
       const row = r.rows[0];
       const user = row ? { id: row.id, email: row.email, display_name: row.display_name, city: row.city, bio: row.bio } : null;
       // Only valid sessions are remembered, and never past the moment they expire
@@ -81,6 +85,7 @@ export function requireAuth(req, _res, next) {
 
 export function authRoutes(app) {
   app.post('/api/register', async (req, res) => {
+    limit(`register:${req.ip}`, 5, 60 * 60_000);          // 5 new accounts per hour from one address
     const email = cleanEmail(req.body.email);
     const password = cleanPassword(req.body.password);
     const name = cleanText(req.body.display_name, { min: 2, max: 60, field: 'Name' });
@@ -102,6 +107,9 @@ export function authRoutes(app) {
 
   app.post('/api/login', async (req, res) => {
     const email = cleanEmail(req.body.email);
+    // Password guessing: 10 tries per 15 minutes per address and per account
+    limit(`login-ip:${req.ip}`, 10, 15 * 60_000);
+    limit(`login:${email}`, 10, 15 * 60_000);
     const r = await query('SELECT id, password_hash FROM users WHERE email = $1', [email]);
     const ok = r.rows[0]?.password_hash && (await bcrypt.compare(String(req.body.password || ''), r.rows[0].password_hash));
     // Same message for "no such email" and "wrong password" so attackers learn nothing.

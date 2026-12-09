@@ -7,38 +7,48 @@ const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Cards that start below the screen wait (invisible, a little lower) and rise in when you scroll to them.
 // Cards already on screen keep their normal entrance (the "rise" stagger in app.js).
 const REVEAL = '.card, .stat, .badge-card, .leader, .callout, .section-title, .empty, .feature, .steps li, .bar-row, .podium, .app-promo, .band .stats > div, .cta-final';
+const SKIP = '.rise, .tabbar, .sidebar, .topbar, .demo, .skeleton, [data-rv]';
 let io = null;
-function watch(el) {
-  if (el.dataset.rv || el.closest('.rise, .tabbar, .sidebar, .topbar, .demo, .reveal, .skeleton')) return;
-  el.dataset.rv = '1';
-  const r = el.getBoundingClientRect();
-  if (r.top < innerHeight - 20) return;                 // already visible: nothing to do
-  el.classList.add('reveal');
-  io.observe(el);
-}
+// Nothing is measured here (measuring while a page is being built forces the browser to lay the page out
+// again and again). The observer reports each card once by itself: a card that is on screen at that moment
+// stays as it is; one below the screen is hidden and rises in when it is scrolled to.
 function startReveal() {
   if (still || !('IntersectionObserver' in window)) return;
   io = new IntersectionObserver((entries) => {
     let n = 0;
     for (const e of entries) {
+      const el = e.target;
+      if (!el.dataset.rvSeen) {                       // first report
+        el.dataset.rvSeen = '1';
+        if (e.isIntersecting) { io.unobserve(el); continue; }
+        el.classList.add('reveal');
+        continue;
+      }
       if (!e.isIntersecting) continue;
-      io.unobserve(e.target);
-      // several cards appearing together come in one after another
-      e.target.style.transitionDelay = `${Math.min(n++, 5) * 60}ms`;
-      e.target.classList.add('in');
-      e.target.addEventListener('transitionend', () => { e.target.style.transitionDelay = ''; }, { once: true });
+      io.unobserve(el);
+      el.style.transitionDelay = `${Math.min(n++, 5) * 60}ms`;
+      el.classList.add('in');
+      el.addEventListener('transitionend', () => { el.style.transitionDelay = ''; }, { once: true });
     }
   }, { rootMargin: '0px 0px -8% 0px' });
-  const scan = (root) => {
-    if (root.nodeType !== 1) return;
-    if (root.matches(REVEAL)) watch(root);
-    root.querySelectorAll(REVEAL).forEach(watch);
+  const watch = (el) => { if (el.closest(SKIP)) return; el.dataset.rv = '1'; io.observe(el); };
+  let pending = [];
+  const flush = () => {
+    const roots = pending; pending = [];
+    for (const root of roots) {
+      if (!root.isConnected) continue;
+      if (root.matches(REVEAL)) watch(root);
+      root.querySelectorAll(REVEAL).forEach(watch);
+    }
   };
   const main = document.querySelector('main') || document.body;
-  scan(main);
-  // Pages draw their content after the data arrives: look at everything that is added later too
-  new MutationObserver((list) => { for (const m of list) m.addedNodes.forEach(scan); })
-    .observe(main, { childList: true, subtree: true });
+  pending.push(main); flush();
+  // Pages draw their content after the data arrives: look at what was added, once per frame
+  new MutationObserver((list) => {
+    const first = !pending.length;
+    for (const m of list) m.addedNodes.forEach((n) => { if (n.nodeType === 1) pending.push(n); });
+    if (first && pending.length) requestAnimationFrame(flush);
+  }).observe(main, { childList: true, subtree: true });
 }
 
 // ---------- Tab bar pill (phones) ----------
@@ -101,7 +111,7 @@ function fitTabs(row) {
 }
 function startTabs() {
   const main = document.querySelector('main') || document.body;
-  main.querySelectorAll('.tabs').forEach(fitTabs);
+  requestAnimationFrame(() => main.querySelectorAll('.tabs').forEach(fitTabs));
   new MutationObserver((list) => {
     const rows = new Set();
     for (const m of list) {
@@ -109,7 +119,8 @@ function startTabs() {
       if (t) rows.add(t);
       m.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.matches('.tabs')) rows.add(n); n.querySelectorAll('.tabs').forEach((r) => rows.add(r)); } });
     }
-    rows.forEach(fitTabs);
+    // measured in the next frame, once, instead of in the middle of the page being built
+    if (rows.size) requestAnimationFrame(() => rows.forEach(fitTabs));
   }).observe(main, { childList: true, subtree: true });
 }
 

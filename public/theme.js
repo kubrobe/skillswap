@@ -35,9 +35,12 @@
   apply(first === 'light' ? 'light' : 'dark');
   window.skillswapTheme = { toggle: toggle, makeButton: makeButton };
   // Service worker: keeps pages, CSS, JS and fonts on this device so moving between pages is instant.
-  // Registered after the page has loaded, so it never slows down the first visit.
+  // Registered a few seconds after the page has loaded, when the phone is idle, so it never slows a page down.
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+    window.addEventListener('load', function () {
+      var go = function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); };
+      setTimeout(function () { (window.requestIdleCallback || setTimeout)(go, { timeout: 4000 }); }, 3000);
+    });
   }
   document.addEventListener('DOMContentLoaded', function () {
     var slot = document.querySelector('[data-theme-slot]');

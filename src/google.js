@@ -11,7 +11,7 @@
 import { OAuth2Client } from 'google-auth-library';
 import { query, withTransaction } from './db.js';
 import { HttpError } from './validate.js';
-import { startSession, createSessionToken } from './auth.js';
+import { startSession, createSessionToken, forgetUser } from './auth.js';
 import { giveWelcome } from './mobile.js';
 import { mobileMe } from './profiles.js';
 import { telegramConfigured } from './telegram.js';
@@ -50,12 +50,17 @@ async function googleProfile(idToken) {
  * Returns { id, isNew }.
  */
 export async function findOrCreateGoogleUser({ sub, email, name }) {
-  return withTransaction(async (db) => {
+  const linked = [];
+  const result = await withTransaction(async (db) => {
     const bySub = await db.query('SELECT id FROM users WHERE google_sub = $1', [sub]);
     if (bySub.rows[0]) return { id: bySub.rows[0].id, isNew: false };
     const byEmail = await db.query('SELECT id FROM users WHERE email = $1 FOR UPDATE', [email]);
     if (byEmail.rows[0]) {
-      await db.query('UPDATE users SET google_sub = $1 WHERE id = $2', [sub, byEmail.rows[0].id]);
+      // The email was never proved by whoever set the password; Google has proved it now. So the old password
+      // and every open session are removed: someone who registered this email first cannot keep a way in.
+      await db.query('UPDATE users SET google_sub = $1, password_hash = NULL WHERE id = $2', [sub, byEmail.rows[0].id]);
+      await db.query('DELETE FROM sessions WHERE user_id = $1', [byEmail.rows[0].id]);
+      linked.push(byEmail.rows[0].id);
       return { id: byEmail.rows[0].id, isNew: false };
     }
     const u = await db.query('INSERT INTO users (email, password_hash, google_sub) VALUES ($1, NULL, $2) RETURNING id', [email, sub]);
@@ -63,6 +68,8 @@ export async function findOrCreateGoogleUser({ sub, email, name }) {
     await giveWelcome(db, u.rows[0].id);
     return { id: u.rows[0].id, isNew: true };
   });
+  linked.forEach(forgetUser);          // the removed sessions stop working at once (not after 30 s)
+  return result;
 }
 
 const profileOf = async (id) => (await query(

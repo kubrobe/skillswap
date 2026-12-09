@@ -101,7 +101,11 @@ test('website: the same person logs in again -> the SAME account, a session cook
   const from = { id: tgId, is_bot: false, first_name: 'Temur', username: 'temur_new' };
   const start = await call('POST', '/api/auth/telegram/start');
   await telegramSays(`/start login_${start.body.token}`, from);
-  const done = await call('GET', `/api/auth/telegram/status?token=${start.body.token}`);
+  // POST: the website's status call logs the browser in, so it must not be a GET (a link could trigger it)
+  const viaGet = await call('GET', `/api/auth/telegram/status?token=${start.body.token}`);
+  assert.notEqual(viaGet.status, 200);
+  assert.equal(viaGet.cookie, '');
+  const done = await call('POST', '/api/auth/telegram/status', null, { token: start.body.token });
   assert.deepEqual(done.body, { status: 'confirmed', isNew: false });
   assert.match(done.cookie, /^skillswap_session=/);
   const me = await (await fetch(`${root}/api/me/profile`, { headers: { cookie: done.cookie } })).json();

@@ -37,8 +37,9 @@ function chatLimit(userId) {
 export function collabRoutes(app) {
   // ---------- Notifications ----------
   app.get('/api/notifications', async (req, res) => {
-    const items = await query('SELECT id, type, body, link, created_at, read_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 40', [req.user.id]);
-    const unread = await query('SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL', [req.user.id]);
+    const [items, unread] = await Promise.all([
+      query('SELECT id, type, body, link, created_at, read_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 40', [req.user.id]),
+      query('SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL', [req.user.id])]);
     res.json({ unread: unread.rows[0].n, items: items.rows });
   });
   app.get('/api/notifications/count', async (req, res) => {
@@ -86,8 +87,9 @@ export function collabRoutes(app) {
     if (hasMore) rows.pop();
     if (!req.query.after) rows.reverse();
     // Opening the chat = reading it: mark the other person's messages and the matching bell notification as read.
-    await query('UPDATE messages SET read_at = now() WHERE exchange_id = $1 AND sender_id <> $2 AND read_at IS NULL', [id, req.user.id]);
-    await query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND type = 'message' AND link = $2 AND read_at IS NULL", [req.user.id, `/chat?id=${id}`]);
+    await Promise.all([   // both at the same time (they touch different tables)
+      query('UPDATE messages SET read_at = now() WHERE exchange_id = $1 AND sender_id <> $2 AND read_at IS NULL', [id, req.user.id]),
+      query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND type = 'message' AND link = $2 AND read_at IS NULL", [req.user.id, `/chat?id=${id}`])]);
     res.json({ exchange: { id: ex.id, status: ex.status, other_id: ex.other_id, other_name: ex.other_name, skill_wanted: ex.skill_wanted, skill_offered: ex.skill_offered }, me: req.user.id, messages: rows, has_more: hasMore });
   });
 

@@ -11,7 +11,7 @@
 //    bearer token for the app). The token is deleted in the same step: it works exactly once.
 import crypto from 'node:crypto';
 import { query, withTransaction } from './db.js';
-import { HttpError } from './validate.js';
+import { HttpError, limit } from './validate.js';
 import { startSession, createSessionToken } from './auth.js';
 import { giveWelcome } from './mobile.js';
 import { mobileMe } from './profiles.js';
@@ -88,9 +88,10 @@ export async function telegramLoginStatus(token) {
 
 export function telegramLoginRoutes(app) {
   // Website: the session arrives as the usual cookie.
-  app.post('/api/auth/telegram/start', async (_req, res) => res.json(await startTelegramLogin()));
-  app.get('/api/auth/telegram/status', async (req, res) => {
-    const r = await telegramLoginStatus(req.query.token);
+  app.post('/api/auth/telegram/start', async (req, res) => { limit(`tg:${req.ip}`, 10, 5 * 60_000); res.json(await startTelegramLogin()); });
+  // POST (not GET): this answer logs the browser in, and a GET could be triggered by a link on another site
+  app.post('/api/auth/telegram/status', async (req, res) => {
+    const r = await telegramLoginStatus(req.body?.token);
     res.set('Cache-Control', 'no-store');
     if (r.status !== 'confirmed') return res.json({ status: r.status });
     await startSession(res, r.userId);
@@ -98,7 +99,7 @@ export function telegramLoginRoutes(app) {
   });
 
   // Android app: the same two steps; the session arrives as a bearer token, like /api/mobile/login.
-  app.post('/api/mobile/auth/telegram/start', async (_req, res) => res.json(await startTelegramLogin()));
+  app.post('/api/mobile/auth/telegram/start', async (req, res) => { limit(`tg:${req.ip}`, 10, 5 * 60_000); res.json(await startTelegramLogin()); });
   app.get('/api/mobile/auth/telegram/status', async (req, res) => {
     const r = await telegramLoginStatus(req.query.token);
     res.set('Cache-Control', 'no-store');

@@ -93,7 +93,7 @@ function bookView(users, skills) {
   search.addEventListener('input', () => { query = search.value; clearTimeout(typing); typing = setTimeout(fill, 120); });
   out.push(h('div', { class: 'card' }, h('div', { class: 'input-icon' }, icon('search'), search), h('div', { class: 'row' }, chips)));
   if (d.wallet.balance < 1) out.push(h('div', { class: 'callout' }, h('span', { class: 'stile gold' }, icon('coin')), h('div', {}, h('h3', {}, 'No credits left'), h('p', {}, 'Teach a lesson to earn one: every hour you teach gives you a credit.'))));
-  out.push(grid);
+  out.push(h('h2', { class: 'sr-only' }, 'Lessons you can book'), grid);
   fill();
   return out;
 }

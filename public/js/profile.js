@@ -17,7 +17,7 @@ $('.page-actions').append(h('a', { class: 'btn btn-secondary btn-small', href: `
 
 const main = h('div');
 const aside = h('div', { class: 'sticky' });
-$('#content').append(h('div', { class: 'cols' }, main, aside));
+$('#content').append(h('h2', { class: 'sr-only' }, 'Profile settings'), h('div', { class: 'cols' }, main, aside));
 
 // ---- Profile form ----
 const msg = h('div', { class: 'notice hidden', role: 'status' });
@@ -45,7 +45,7 @@ usernameInput.addEventListener('input', () => {
     } catch { /* offline: the server checks again when saving */ }
   }, 400);
 });
-const VIS = [['everyone', 'Everyone'], ['matches', 'Only people I have a lesson or a perfect match with'], ['nobody', 'Nobody']];
+const VIS = [['everyone', 'Everyone'], ['matches', 'Only people I have a lesson or a swap with'], ['nobody', 'Nobody']];
 const visibility = h('select', { id: 'contact_visibility' }, VIS.map(([v, label]) => h('option', { value: v, selected: v === (p.contact_visibility || 'matches') }, label)));
 const year = h('select', { id: 'study_year' }, [['', 'Not set'], ['1', '1st year'], ['2', '2nd year'], ['3', '3rd year'], ['4', '4th year']]
   .map(([v, label]) => h('option', { value: v, selected: v === String(p.study_year || '') }, label)));

@@ -189,7 +189,9 @@ test('privacy "everyone" shows contacts to a stranger; "nobody" hides them even 
   assert.deepEqual([mine.telegramUsername, mine.phone, mine.contactsHidden, mine.contactVisibility], ['closed_tg', '+998900000002', false, 'nobody']);
 });
 
-test('privacy "matches": a two-way perfect match sees contacts without a booking; a one-way wish does not', async () => {
+// A "perfect match" is made only of what each person typed into their own lists, so anyone could fake one
+// to read contacts. Since December 2026 it no longer opens contacts: only a real lesson or swap does.
+test('privacy "matches": neither a one-way wish nor a two-way perfect match shows contacts without a lesson', async () => {
   const a = await teacherWithSlot({ telegramUsername: 'match_a', phone: '+998900000003' });
   const b = await teacherWithSlot({ telegramUsername: 'match_b' });
   const skillOf = async (offerId) => (await pool.query('SELECT skill_id FROM user_offers WHERE id = $1', [offerId])).rows[0].skill_id;
@@ -199,8 +201,8 @@ test('privacy "matches": a two-way perfect match sees contacts without a booking
   // a also wants what b teaches: now it is a perfect match
   assert.equal((await call('POST', '/api/mobile/wants', a.teacher.token, { skillIds: [await skillOf(b.offerId)] })).status, 200);
   const seen = await seenBy(b.teacher, a.teacher);
-  assert.deepEqual([seen.telegramUsername, seen.phone, seen.contactsHidden], ['match_a', '+998900000003', false]);
-  assert.equal((await seenBy(a.teacher, b.teacher)).telegramUsername, 'match_b');
+  assert.deepEqual([seen.telegramUsername, seen.phone, seen.contactsHidden], [null, null, true]);
+  assert.equal((await seenBy(a.teacher, b.teacher)).telegramUsername, null);
 });
 
 test('by-username returns the public profile (404 for an unknown name); the website search also finds "@username"', async () => {

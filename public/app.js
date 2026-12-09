@@ -207,7 +207,8 @@ export function countUp(el, to, { duration = 900, format = (n) => Math.round(n).
 
 // Cards that appear one after another.
 export function stagger(nodes) {
-  nodes.forEach((n, i) => { n.classList.add('rise'); n.style.animationDelay = `${Math.min(i, 10) * 45}ms`; });
+  // Only the first cards (the ones on screen) get the entrance; the rest rise in when scrolled to
+  nodes.slice(0, 12).forEach((n, i) => { n.classList.add('rise'); n.style.animationDelay = `${i * 45}ms`; });
   return nodes;
 }
 

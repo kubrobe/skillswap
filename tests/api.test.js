@@ -164,3 +164,21 @@ test('reviews: only after completion, only by participants, one per person, aver
   assert.equal(mine.reviewed, true);
   assert.deepEqual(mine.timeline.map((t) => t.status), ['pending', 'accepted', 'completed']);
 });
+
+test('rate limits: the 11th wrong password in 15 minutes is refused', async () => {
+  process.env.RATE_LIMITS = '1';
+  try {
+    const c = client();
+    const email = `limit${stamp}@test.uz`;
+    for (let i = 0; i < 10; i++) assert.equal((await c('POST', '/api/login', { email, password: 'wrong-password' })).status, 401);
+    assert.equal((await c('POST', '/api/login', { email, password: 'wrong-password' })).status, 429);
+  } finally { delete process.env.RATE_LIMITS; }
+});
+
+test('odd input is a 400, never a 500: an id too big for the database, a NUL character', async () => {
+  const c = client();
+  assert.equal((await c('POST', '/api/register', { email: `odd${stamp}@test.uz`, password: 'password123', display_name: 'Odd Input' })).status, 201);
+  assert.equal((await c('GET', '/api/members/99999999999')).status, 400);
+  assert.equal((await c('GET', '/api/members?q=%00')).status, 200);
+  assert.equal((await c('POST', '/api/me/offers', { skill_id: 99999999999 })).status, 400);
+});

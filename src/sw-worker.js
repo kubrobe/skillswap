@@ -13,10 +13,15 @@ self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     // 'no-cache' asks the server again, so we never copy an old file from the browser's normal cache
-    await Promise.all(FILES.map(async ([address, file]) => {
-      const res = await fetch(file, { cache: 'no-cache' });
-      if (!res.ok) throw new Error(`${file}: ${res.status}`);   // all files or none: a broken version is never used
-      await cache.put(address, res);
+    // 4 files at a time, so a page that is open meanwhile keeps most of the connection for itself
+    const queue = [...FILES];
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [address, file] = next;
+        const res = await fetch(file, { cache: 'no-cache' });
+        if (!res.ok) throw new Error(`${file}: ${res.status}`);   // all files or none: a broken version is never used
+        await cache.put(address, res);
+      }
     }));
     await self.skipWaiting();
   })());

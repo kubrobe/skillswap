@@ -14,10 +14,18 @@ export function iconSvg(id, cls = 'icon') {
 }
 
 /** The same icon as a DOM element. */
+// Each icon is parsed from text once; after that every use is a cheap copy (a page can show 100+ icons).
+const parsed = new Map();
 export function icon(id, cls = 'icon') {
-  const t = document.createElement('template');
-  t.innerHTML = iconSvg(id, cls);
-  return t.content.firstChild;
+  const key = `${id}|${cls}`;
+  let svg = parsed.get(key);
+  if (!svg) {
+    const t = document.createElement('template');
+    t.innerHTML = iconSvg(id, cls);
+    svg = t.content.firstChild;
+    parsed.set(key, svg);
+  }
+  return svg.cloneNode(true);
 }
 
 export const hasIcon = (id) => id in ICONS;

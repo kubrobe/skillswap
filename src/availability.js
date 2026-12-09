@@ -25,7 +25,8 @@ export function cleanSlots(input) {
   if (!Array.isArray(input)) throw new HttpError(400, 'slots must be a list');
   if (input.length > 21) throw new HttpError(400, 'At most 21 time slots');
   const slots = input.map((s) => {
-    const weekday = Number(s && s.weekday);
+    if (!s || typeof s !== 'object') throw new HttpError(400, 'Each time slot must have a day, a start and an end');
+    const weekday = Number(s.weekday);
     const ok = /^([01]\d|2[0-3]):[0-5]\d$/;
     if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw new HttpError(400, 'Day must be Monday to Sunday');
     if (!ok.test(s.start) || !ok.test(s.end)) throw new HttpError(400, 'Times must look like 18:30');

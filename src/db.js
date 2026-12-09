@@ -14,6 +14,7 @@ export const pool = new pg.Pool({
   ssl: isLocal ? false : (ca ? { ca } : true),
   // Opening a new encrypted connection to the hosted database costs several network round trips.
   // Keep idle connections for 5 minutes (instead of 10 seconds) so most requests reuse a warm one.
+  max: 20,                       // /api/mobile/sync alone runs 12 queries at the same time
   idleTimeoutMillis: 5 * 60_000,
   keepAlive: true,
 });

@@ -42,7 +42,7 @@
   --ink: #f5f3ee;
   --ink-2: #d9d5cb;
   --muted: #a9a59b;
-  --faint: #7d7a72;
+  --faint: #8f8b81;          /* 5:1 on the cards (was #7d7a72, too faint to read) */
   --gold: #e0b44c;
   --gold-2: #f2d28b;
   --gold-deep: #b8892b;
@@ -81,13 +81,13 @@
   --ink: #1a1b1f;
   --ink-2: #33343a;
   --muted: #5e5a50;
-  --faint: #8a857a;
-  --accent: #9a7020;
-  --green: #0f8a5f;
+  --faint: #6b665b;
+  --accent: #85601a;
+  --green: #0b7350;
   --green-bg: rgba(16, 150, 100, 0.10);
   --red: #c2342f;
   --red-bg: rgba(220, 38, 38, 0.08);
-  --amber: #a16207;
+  --amber: #8a5406;
   --amber-bg: rgba(234, 160, 8, 0.12);
   --blue: #2457c5;
   --blue-bg: rgba(36, 87, 197, 0.08);
@@ -973,7 +973,7 @@ a.card-link.convo, a.card-link.notif { display: flex; }
 /* Search box and the category chips under it */
 .input-icon + .row, .input-icon + .chips { margin-top: 12px; }
 /* Tabs row (Lessons, Swaps) and what follows it */
-.row:has(> .tabs) { margin-bottom: 14px; }
+.tabs { margin-bottom: 14px; }
 /* Sidebar items no longer touch each other */
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 /* Timeline dots sit exactly on the line */
@@ -1090,9 +1090,6 @@ button.chip[aria-pressed="true"] { animation: chip-pop .35s var(--spring); }
 .badge:not(.hidden) { animation: pop-in .4s var(--spring); }
 .credits.bump { animation: bump .6s var(--spring); }
 
-/* Avatars and skill tiles in lists arrive with a small turn */
-.rise .avatar, .rise > .stile, .rise .card-head > .stile { animation: avatar-in .6s var(--spring) both; animation-delay: inherit; }
-@keyframes avatar-in { from { transform: scale(.6) rotate(-12deg); opacity: 0; } }
 
 /* Landing page: headline words rise, the gold words shimmer once, the demo cards float in */
 .hero h1, .hero .lead, .hero .cta, .hero .trust { animation: head-in .8s var(--out) both; }

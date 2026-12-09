@@ -111,7 +111,7 @@ function telegramButton(msg) {
       const until = Date.now() + (expiresIn || 300) * 1000;
       const ask = async () => {
         try {
-          const r = await api('GET', `/api/auth/telegram/status?token=${encodeURIComponent(token)}`);
+          const r = await api('POST', '/api/auth/telegram/status', { token });
           if (r.status === 'confirmed') { location.href = nextUrl(); return; }
           if (r.status === 'expired') return reset('The Telegram link expired. Please try again.');
         } catch { /* a short network problem: keep asking until the time is up */ }

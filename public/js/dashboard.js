@@ -52,7 +52,7 @@ const welcome = h('section', { class: 'welcome', 'aria-label': 'Overview' },
     stat('#matches', 'users', matches.length, 'matches'),
     stat(`/member?id=${user.id}`, 'star_fill', reviews.enabled && reviews.count ? Number(reviews.average) : 0, reviews.count ? `rating · ${reviews.count} review${reviews.count > 1 ? 's' : ''}` : 'no reviews yet')));
 
-const main = h('div');
+const main = h('div', {}, h('h2', { class: 'sr-only' }, 'Your overview'));
 const aside = h('div', { class: 'sticky' });
 box.replaceChildren(welcome, h('div', { class: 'cols' }, main, aside));
 

@@ -17,13 +17,16 @@ import { HttpError } from './src/validate.js';
 import { serviceWorkerScript } from './src/sw.js';
 
 const app = express();
-app.set('trust proxy', 1);   // behind Render's proxy, so secure cookies and client info work
+app.set('trust proxy', 1);
+app.disable('x-powered-by');   // do not advertise the framework   // behind Render's proxy, so secure cookies and client info work
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Basic browser security headers
 app.use((_req, res, next) => {
   res.set({
     'X-Content-Type-Options': 'nosniff',
+    // Browsers always use HTTPS for this site from now on (only sent on the live site, which is HTTPS)
+    ...(process.env.NODE_ENV === 'production' ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
     'X-Frame-Options': 'DENY',
     // Google's sign-in button needs the page's origin in the Referer header (no full URLs are sent)
     'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -51,6 +54,17 @@ app.use(compression({
 app.get('/sw.js', (_req, res) => {
   res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
   res.send(serviceWorkerScript());
+});
+
+// Search engines: public pages only (the app pages need a login anyway). Built from the address that was
+// asked for, so it is right on onrender.com and on your own domain.
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${req.protocol}://${req.get('host')}/sitemap.xml\n`);
+});
+app.get('/sitemap.xml', (req, res) => {
+  const site = `${req.protocol}://${req.get('host')}`;
+  const urls = ['/', '/signup', '/login'].map((p) => `  <url><loc>${site}${p}</loc></url>`).join('\n');
+  res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
 });
 
 // Static files FIRST: pages, CSS, JS, fonts and icons do not need to know who is logged in, so they are
@@ -101,6 +115,9 @@ app.use((req, res, next) => (req.method === 'GET' && req.accepts('html')
 app.use((err, _req, res, _next) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request too large' });
+  // PostgreSQL refusing a value (number out of range, bad text, wrong type): the request was wrong, not the server
+  if (['22003', '22021', '22P02', '22007', '22008'].includes(err.code)) return res.status(400).json({ error: 'Invalid input' });
   console.error(err);
   res.status(500).json({ error: 'Something went wrong on our side' });
 });

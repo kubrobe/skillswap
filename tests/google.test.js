@@ -64,8 +64,8 @@ test('app: Google on the phone links to the existing account with the same email
   assert.equal(r.body.user.id, reg.body.id);
   assert.equal(r.body.user.fullName, 'Web First');           // keeps the name they chose
   assert.ok(r.body.token.length >= 32);
-  // the password still works too
-  assert.equal((await post('/api/login', { email, password: 'password123' })).status, 200);
+  // the old password is removed: whoever registered the email first (maybe not its owner) cannot keep a way in
+  assert.equal((await post('/api/login', { email, password: 'password123' })).status, 401);
 });
 
 test('fake, unverified or missing tokens are refused', async () => {

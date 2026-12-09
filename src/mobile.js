@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { query, withTransaction } from './db.js';
 import { createSessionToken, deleteSession, requireAuth, sessionToken, forgetUser } from './auth.js';
-import { HttpError, cleanEmail, cleanPassword, cleanText, cleanId } from './validate.js';
+import { HttpError, cleanEmail, cleanPassword, cleanText, cleanId, limit } from './validate.js';
 import { openStream, broadcastChanged, notify, notifyAllExcept, sendCredit, broadcastActivity } from './live.js';
 import { aiPlan, templatePlan, dayName } from './plan.js';
 import { understand, rankOffers, aiMatch } from './matchmaker.js';
@@ -18,7 +18,7 @@ import { telegramAppRoutes } from './telegram.js';
 import { mobileSchemaReady } from './migrations.js';
 import { endRoomsForBooking, myRooms } from './rooms.js';
 import {
-  EXTRA_COLUMNS, contactFlagsSql, canSeeContacts, mobileUser, mobileMe, cleanProfileExtras, saveProfileExtras, profileRoutes,
+  EXTRA_COLUMNS, contactFlagsSql, contactFlagsSetSql, canSeeContacts, mobileUser, mobileMe, cleanProfileExtras, saveProfileExtras, profileRoutes,
 } from './profiles.js';
 
 // Live messages are sent AFTER the answer; a problem there must never break the request.
@@ -106,10 +106,21 @@ export function bookedTelegramText(i) {
   return `📚 ${who} booked your ${i.skill} lesson on ${i.when}.` + (mayChat ? ` Tap to chat: t.me/${i.learner_telegram}` : '');
 }
 
-// Everything the app needs, in one answer. The app writes it into its own SQLite copy.
-async function snapshot(userId) {
+// The welcome gift is given at most once per person; after this server has given (or checked) it, the
+// query is skipped. Saves one database round trip on every /sync and every credits request.
+const welcomed = new Set();
+async function welcomeOnce(userId) {
+  if (welcomed.has(userId)) return;
   await giveWelcome({ query }, userId);
-  const [wallet, history, wants, matches, activity] = await Promise.all([
+  welcomed.add(userId);
+}
+
+// Everything the app needs, in one answer. The app writes it into its own SQLite copy.
+// All 11 queries run at the same time (one round trip to the database instead of three).
+// Rewritten in December 2026 for speed; every answer is the same as before (compared field by field).
+async function snapshot(userId) {
+  await welcomeOnce(userId);         // before the balance is read (a no-op after the first time)
+  const [wallet, history, wants, matches, activity, users, skills, offers, slots, bookings, reviews] = await Promise.all([
     balanceOf({ query }, userId),
     query(`SELECT c.amount, c.reason, s.name AS "skillName",
                   (EXTRACT(EPOCH FROM c.created_at) * 1000)::double precision AS "createdAt"
@@ -120,52 +131,48 @@ async function snapshot(userId) {
             WHERE c.user_id = $1 ORDER BY c.created_at DESC, c.id DESC LIMIT 15`, [userId]),
     query('SELECT skill_id AS id FROM user_requests WHERE user_id = $1', [userId]),
     // People who teach what I want. "theyWant" is filled when they ALSO want something I teach:
-    // that is a perfect two-way swap, shown first.
-    query(`SELECT DISTINCT ON (o.id) o.id AS "offerId", p.display_name AS "teacherName",
-                  s.name AS "skillName", s.emoji, tw.name AS "theyWant"
-             FROM user_requests w
-             JOIN user_offers o ON o.skill_id = w.skill_id AND o.user_id <> $1
-             JOIN profiles p    ON p.user_id = o.user_id
-             JOIN skills s      ON s.id = o.skill_id
-             LEFT JOIN LATERAL (
-                  SELECT sk.name FROM user_requests r
-                    JOIN user_offers mine ON mine.user_id = $1 AND mine.skill_id = r.skill_id
-                    JOIN skills sk ON sk.id = r.skill_id
-                   WHERE r.user_id = o.user_id LIMIT 1) tw ON true
-            WHERE w.user_id = $1
-            ORDER BY o.id`, [userId]),
+    // that is a perfect two-way swap, shown first. Only the 10 the app shows are sent.
+    query(`SELECT * FROM (
+             SELECT DISTINCT ON (o.id) o.id AS "offerId", p.display_name AS "teacherName",
+                    s.name AS "skillName", s.emoji, tw.name AS "theyWant"
+               FROM user_requests w
+               JOIN user_offers o ON o.skill_id = w.skill_id AND o.user_id <> $1
+               JOIN profiles p    ON p.user_id = o.user_id
+               JOIN skills s      ON s.id = o.skill_id
+               LEFT JOIN LATERAL (
+                    SELECT sk.name FROM user_requests r
+                      JOIN user_offers mine ON mine.user_id = $1 AND mine.skill_id = r.skill_id
+                      JOIN skills sk ON sk.id = r.skill_id
+                     WHERE r.user_id = o.user_id LIMIT 1) tw ON true
+              WHERE w.user_id = $1
+              ORDER BY o.id) m
+            ORDER BY ("theyWant" IS NOT NULL) DESC, "offerId" LIMIT 10`, [userId]),
     // Live community feed. Learners stay anonymous; teachers are named (their lessons are public anyway).
+    // Each kind of event gives only its newest 12, so the feed never reads the whole history.
     query(`SELECT text, (EXTRACT(EPOCH FROM at) * 1000)::double precision AS at FROM (
-             SELECT 'A student booked ' || s.name || ' with ' || split_part(tp.display_name, ' ', 1) AS text, b.created_at AS at
+             (SELECT 'A student booked ' || s.name || ' with ' || split_part(tp.display_name, ' ', 1) AS text, b.created_at AS at
                FROM slot_bookings b JOIN user_offers o ON o.id = b.offer_id
                JOIN skills s ON s.id = o.skill_id JOIN profiles tp ON tp.user_id = o.user_id
+              ORDER BY b.created_at DESC LIMIT 12)
              UNION ALL
-             SELECT split_part(tp.display_name, ' ', 1) || ' taught ' || s.name || ' · +1 🪙', c.created_at
+             (SELECT split_part(tp.display_name, ' ', 1) || ' taught ' || s.name || ' · +1 🪙', c.created_at
                FROM credit_ledger c JOIN slot_bookings b ON b.id = c.booking_id
                JOIN user_offers o ON o.id = b.offer_id JOIN skills s ON s.id = o.skill_id
                JOIN profiles tp ON tp.user_id = c.user_id
               WHERE c.reason = 'taught'
+              ORDER BY c.created_at DESC LIMIT 12)
              UNION ALL
-             SELECT repeat('★', r.rating) || ' for ' || split_part(tp.display_name, ' ', 1) || '''s ' || s.name, r.created_at
+             (SELECT repeat('★', r.rating) || ' for ' || split_part(tp.display_name, ' ', 1) || '''s ' || s.name, r.created_at
                FROM slot_reviews r JOIN slot_bookings b ON b.id = r.booking_id
                JOIN user_offers o ON o.id = b.offer_id JOIN skills s ON s.id = o.skill_id
                JOIN profiles tp ON tp.user_id = o.user_id
+              ORDER BY r.created_at DESC LIMIT 12)
            ) feed ORDER BY at DESC LIMIT 12`),
-  ]);
-  const extra = {
-    wallet: { balance: wallet, history: history.rows },
-    wants: wants.rows.map((r) => r.id),
-    activity: activity.rows,
-    matches: matches.rows
-      .sort((a, b) => (b.theyWant ? 1 : 0) - (a.theyWant ? 1 : 0))
-      .slice(0, 10),
-  };
-  const [users, skills, offers, slots, bookings, reviews] = await Promise.all([
     // Only people the app shows: myself, every teacher, and the learners of MY lessons.
     // E-mail addresses of other people are NOT sent (privacy); the phone only needs names.
     // Telegram username and phone go through the contact-privacy rule (src/profiles.js) before they are sent.
     query(`SELECT u.id, CASE WHEN u.id = $1 THEN u.email ELSE 'user' || u.id || '@hidden.skillswap' END AS email,
-                  p.display_name, p.bio, ${EXTRA_COLUMNS}, ${contactFlagsSql('$1', 'u.id')}
+                  p.display_name, p.bio, ${EXTRA_COLUMNS}, ${contactFlagsSetSql('$1', 'u.id')}
              FROM users u JOIN profiles p ON p.user_id = u.id
             WHERE u.id = $1
                OR u.id IN (SELECT user_id FROM user_offers)
@@ -177,23 +184,19 @@ async function snapshot(userId) {
             ORDER BY s.name`),
     // "trusted" = the teacher finished at least 2 lessons (across all their offers)
     // with an average rating of 4.5 or more. Earned from real data, it cannot be bought.
-    query(`WITH teacher AS (
-             SELECT o.user_id,
-                    COUNT(b.id) FILTER (WHERE b.status = 'DONE') AS done,
-                    AVG(r.rating) AS avg_rating
-               FROM user_offers o
-               LEFT JOIN slot_bookings b ON b.offer_id = o.id
-               LEFT JOIN slot_reviews  r ON r.booking_id = b.id
-              GROUP BY o.user_id)
+    // Bookings and reviews are added up once per offer (bk), then per teacher with a window.
+    query(`WITH bk AS (
+             SELECT b.offer_id, COUNT(*) FILTER (WHERE b.status = 'DONE') AS done,
+                    COUNT(r.id) AS review_count, SUM(r.rating) AS rating_sum, AVG(r.rating) AS avg_rating
+               FROM slot_bookings b LEFT JOIN slot_reviews r ON r.booking_id = b.id
+              GROUP BY b.offer_id)
            SELECT o.id, o.user_id AS "teacherId", o.skill_id AS "skillId", o.level, o.description,
-                  COALESCE(ROUND(AVG(r.rating)::numeric, 1), 0)::double precision AS rating,
-                  COUNT(r.id)::int AS "reviewCount",
-                  BOOL_OR(t.done >= 2 AND COALESCE(t.avg_rating, 0) >= 4.5) AS trusted
-             FROM user_offers o
-             JOIN teacher t ON t.user_id = o.user_id
-             LEFT JOIN slot_bookings b ON b.offer_id = o.id
-             LEFT JOIN slot_reviews  r ON r.booking_id = b.id
-            GROUP BY o.id
+                  COALESCE(ROUND(bk.avg_rating::numeric, 1), 0)::double precision AS rating,
+                  COALESCE(bk.review_count, 0)::int AS "reviewCount",
+                  (COALESCE(SUM(bk.done) OVER t, 0) >= 2
+                   AND COALESCE(SUM(bk.rating_sum) OVER t / NULLIF(SUM(bk.review_count) OVER t, 0), 0) >= 4.5) AS trusted
+             FROM user_offers o LEFT JOIN bk ON bk.offer_id = o.id
+           WINDOW t AS (PARTITION BY o.user_id)
             ORDER BY o.id`),
     query(`SELECT id, offer_id AS "offerId", weekday AS day, hour, is_booked AS "isBooked"
              FROM offer_slots ORDER BY offer_id, weekday, hour`),
@@ -203,7 +206,9 @@ async function snapshot(userId) {
                   (EXTRACT(EPOCH FROM b.created_at) * 1000)::double precision AS "createdAt",
                   CASE WHEN o.user_id = $1 AND b.status = 'BOOKED' THEN b.checkin_code END AS "checkinCode"
              FROM slot_bookings b JOIN user_offers o ON o.id = b.offer_id
-            WHERE b.learner_id = $1 OR o.user_id = $1
+            WHERE b.id IN (SELECT id FROM slot_bookings WHERE learner_id = $1
+                           UNION ALL
+                           SELECT mb.id FROM slot_bookings mb JOIN user_offers mo ON mo.id = mb.offer_id WHERE mo.user_id = $1)
             ORDER BY b.id`, [userId]),
     // Reviews are public, so they come with the offer id and the learner's first name only.
     query(`SELECT r.id, r.booking_id AS "bookingId", b.offer_id AS "offerId",
@@ -214,6 +219,12 @@ async function snapshot(userId) {
              JOIN profiles p      ON p.user_id = b.learner_id
             ORDER BY r.id`),
   ]);
+  const extra = {
+    wallet: { balance: wallet, history: history.rows },
+    wants: wants.rows.map((r) => r.id),
+    activity: activity.rows,
+    matches: matches.rows,
+  };
   return {
     ...extra,
     users: users.rows.map((row) => mobileUser(row, userId)),
@@ -229,7 +240,7 @@ async function snapshot(userId) {
 // allowTeacher = the teacher of the lesson may also do this (only used for cancelling).
 async function myBooking(db, bookingId, userId, { allowTeacher = false } = {}) {
   const r = await db.query(
-    `SELECT b.id, b.slot_id, b.status, b.learner_id, b.checkin_code, o.user_id AS teacher_id
+    `SELECT b.id, b.slot_id, b.status, b.learner_id, b.checkin_code, b.checkin_attempts, b.created_at, o.user_id AS teacher_id
        FROM slot_bookings b JOIN user_offers o ON o.id = b.offer_id
       WHERE b.id = $1 FOR UPDATE OF b`, [bookingId]);
   const b = r.rows[0];
@@ -346,6 +357,7 @@ export function mobileRoutes(app) {
   // AI matchmaker: "I want to learn guitar on weekends" (spoken or typed, English / Uzbek / Russian)
   // -> the 3 best lessons with a reason each. Claude when ANTHROPIC_API_KEY is set, keywords otherwise.
   app.post('/api/mobile/match', requireAuth, async (req, res) => {
+    limit(`match:${req.user.id}`, 20, 60 * 60_000);       // each call can ask the AI: 20 per hour
     const text = cleanText(req.body.text, { max: 300, field: 'text' });
     if (!text) throw new HttpError(400, 'Say or type what you want to learn');
     const lang = ['en', 'uz', 'ru'].includes(req.body.lang) ? req.body.lang : 'en';
@@ -477,6 +489,7 @@ export function mobileRoutes(app) {
   });
 
   app.post('/api/mobile/register', async (req, res) => {
+    limit(`register:${req.ip}`, 5, 60 * 60_000);
     const email = cleanEmail(req.body.email);
     const password = cleanPassword(req.body.password);
     const name = cleanText(req.body.fullName, { min: 2, max: 60, field: 'Name' });
@@ -499,6 +512,8 @@ export function mobileRoutes(app) {
 
   app.post('/api/mobile/login', async (req, res) => {
     const email = cleanEmail(req.body.email);
+    limit(`login-ip:${req.ip}`, 10, 15 * 60_000);
+    limit(`login:${email}`, 10, 15 * 60_000);
     const r = await query(
       `SELECT u.id, u.password_hash, u.email, p.display_name, p.bio
          FROM users u JOIN profiles p ON p.user_id = u.id WHERE u.email = $1`, [email]);
@@ -517,7 +532,7 @@ export function mobileRoutes(app) {
 
   // Just the balance, for the credits chip in the website's top bar (the full /sync runs about 8 queries).
   app.get('/api/mobile/credits', requireAuth, async (req, res) => {
-    await giveWelcome({ query }, req.user.id);
+    await welcomeOnce(req.user.id);
     res.json({ balance: await balanceOf({ query }, req.user.id) });
   });
 
@@ -631,6 +646,17 @@ export function mobileRoutes(app) {
     await withTransaction(async (db) => {
       const b = await myBooking(db, id, req.user.id, { allowTeacher: true });   // learner or teacher
       if (b.status !== 'BOOKED') throw new HttpError(409, 'Only a planned lesson can be cancelled');
+      // The learner can cancel (and get the credit back) only until 2 hours before the lesson; otherwise a
+      // lesson could be taken and then cancelled for free. The teacher can always cancel (the learner is refunded).
+      if (b.learner_id === req.user.id && b.teacher_id !== req.user.id) {
+        const t = await db.query(
+          `SELECT (lesson_at - interval '2 hours') <= (now() AT TIME ZONE 'Asia/Tashkent') AS too_late FROM (
+             SELECT CASE WHEN first <= booked THEN first + interval '7 days' ELSE first END AS lesson_at FROM (
+               SELECT $2::timestamptz AT TIME ZONE 'Asia/Tashkent' AS booked,
+                      date_trunc('week', $2::timestamptz AT TIME ZONE 'Asia/Tashkent') + (sl.weekday - 1) * interval '1 day' + sl.hour * interval '1 hour' AS first
+                 FROM offer_slots sl WHERE sl.id = $1) x) y`, [b.slot_id, b.created_at]);
+        if (t.rows[0]?.too_late) throw new HttpError(409, 'A lesson can be cancelled until 2 hours before it starts. If something went wrong, ask your teacher to cancel it.');
+      }
       await db.query("UPDATE slot_bookings SET status = 'CANCELLED' WHERE id = $1", [id]);
       await db.query('UPDATE offer_slots SET is_booked = false WHERE id = $1', [b.slot_id]);  // free the time again
       await db.query("INSERT INTO credit_ledger (user_id, amount, reason, booking_id) VALUES ($1, 1, 'refund', $2)",
@@ -649,19 +675,25 @@ export function mobileRoutes(app) {
 
   app.post('/api/mobile/bookings/:id/complete', requireAuth, async (req, res) => {
     const id = cleanId(req.params.id, 'bookingId');
-    await withTransaction(async (db) => {
+    const ok = await withTransaction(async (db) => {
       const b = await myBooking(db, id, req.user.id);
       if (b.status !== 'BOOKED') throw new HttpError(409, 'Only a planned lesson can be marked as done');
       // Check-in: the learner must give the teacher's secret code (scanned from the QR or typed).
+      // Only 5 wrong tries per lesson: a 4-digit code could otherwise be guessed in seconds.
+      if (b.checkin_attempts >= 5) throw new HttpError(429, 'Too many wrong codes. Ask your teacher to scan the QR together with you.');
       if (String(req.body?.code ?? '').trim() !== b.checkin_code) {
-        throw new HttpError(403, 'Wrong check-in code. Ask your teacher to show the QR or the 4-digit code.');
+        // saved (COMMIT) before answering: throwing here would undo the counter
+        await db.query('UPDATE slot_bookings SET checkin_attempts = checkin_attempts + 1 WHERE id = $1', [id]);
+        return false;
       }
       await db.query("UPDATE slot_bookings SET status = 'DONE' WHERE id = $1", [id]);
       // The slot is a WEEKLY time: after the lesson it is free again for the next learner.
       await db.query('UPDATE offer_slots SET is_booked = false WHERE id = $1', [b.slot_id]);
       await db.query("INSERT INTO credit_ledger (user_id, amount, reason, booking_id) VALUES ($1, 1, 'taught', $2)",
         [b.teacher_id, id]);                           // the teacher earns 1 credit for 1 hour taught
+      return true;
     });
+    if (!ok) throw new HttpError(403, 'Wrong check-in code. Ask your teacher to show the QR or the 4-digit code.');
     res.json({ ok: true });
     later(async () => {
       const i = await lessonInfo(id);

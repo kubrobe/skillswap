@@ -107,3 +107,41 @@ the landing page's floating bubbles covered text on phones; Messages and Notific
 **Not code:** Render's free plan sleeps after 15 idle minutes (30–60 s to wake). A free pinger (UptimeRobot,
 cron-job.org) opening `/api/stats/popular-skills` every 10 minutes keeps it awake. Put the Render service in the same
 region as the Supabase database.
+
+## Third pass (December 2026): in-depth review
+
+**Lighthouse (phone, slow 4G, 4x slower CPU), before → after:**
+
+| Page | Performance | Accessibility | SEO | Blocking time |
+|---|---|---|---|---|
+| Landing | 98 → 98 | 95 → 100 | 100 → 100 | 0 → 0 ms |
+| Log in | 96 → 97 | 93 → 100 | 90 → 100 | 0 → 0 ms |
+| Home | 99 → 99 | 93 → 100 | 90 → 100 | 0 → 20 ms |
+| Find a skill | 99 → 99 | 95 → 100 | 90 → 100 | 10 → 30 ms |
+| Lessons | 93 → 96 | 94 → 100 | 90 → 100 | 280 → 180 ms |
+| Swaps | 100 → 99 | 96 → 100 | 90 → 100 | 10 → 20 ms |
+| Profile | 98 → 98 | 95 → 100 | 90 → 100 | 20 → 140 ms |
+| Community | 99 → 99 | 96 → 100 | 90 → 100 | 0 → 70 ms |
+
+Best practices: 100 everywhere, before and after.
+
+**A mistake of the second pass, found and fixed here:** the new scroll animation measured every card while the page was
+being built, which made the browser lay the page out again and again (Find a skill: 4.2 s of blocked main thread on a
+slow phone). Now an IntersectionObserver reports each card by itself and nothing is measured (`public/js/motion.js`).
+Also: icons are parsed once and copied (`public/js/icons.js`), only the first 12 cards get the entrance animation, a costly
+`:has()` CSS selector was removed, and the service worker waits until the page is idle before downloading its copies.
+
+**Database** (measured on a copy with 20,000 members, 100,000 swaps, 270,000 messages; every API answer compared
+before/after for 6 users, 234 answers, all identical):
+- `db/17_performance.sql`: 7 indexes. The two that matter most: `exchange_status_log(exchange_id)` (Community weekly chart 182 s → 83 ms) and `credit_ledger(booking_id)` (weekly leaderboard 78 s → 48 ms). Small today, but these grew with the square of the data.
+- `/api/mobile/sync` (4 pages + the Android app): 3 database round trips → 1, the user list 254 → 25 ms, the activity feed 85 → 3 ms, only the 10 matches the app shows are fetched.
+- `/api/matches`: 1.4 s → 21 ms (both lists built in one grouped pass).
+- Member page, reviews, notifications, chat, search statistics: independent queries run at the same time.
+- The login check is shared by requests that arrive together; the welcome gift is checked once per person.
+- **Supabase setting worth checking:** run `SHOW jit;` in the SQL editor. If it says `on`, `ALTER ROLE postgres SET jit = off;` saves 170–260 ms on three big queries (PostgreSQL's JIT compiler costs more than it saves on queries this size).
+
+**Accessibility and SEO:** stronger contrast for small grey text and coloured tags, headings in order for screen
+readers, a description on every page, `robots.txt` and `sitemap.xml` (built from the address in use, so they work on
+your own domain too).
+
+**Security:** see `docs/SECURITY_REVIEW.md`.
