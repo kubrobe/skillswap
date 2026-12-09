@@ -1105,3 +1105,8 @@ button.chip[aria-pressed="true"] { animation: chip-pop .35s var(--spring); }
   .reveal { opacity: 1; transform: none; }
   .welcome::after, .ripple { display: none; }
 }
+/* Tab rows wider than the screen: the side that hides more tabs fades out */
+.tabs.fade-end { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
+.tabs.fade-start { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px); mask-image: linear-gradient(90deg, transparent, #000 44px); }
+.tabs.fade-start.fade-end { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
+.tabs { scroll-behavior: smooth; }

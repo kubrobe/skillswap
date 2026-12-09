@@ -77,6 +77,42 @@ export function tabPill(bar) {
   addEventListener('resize', () => place(active, false));
 }
 
+// ---------- Scrollable tab rows ----------
+// When a row of tabs is wider than the screen (Swaps on a phone), the edge that hides more tabs fades out,
+// so it is clear the row scrolls. The selected tab is scrolled into view.
+const tabRows = new WeakSet();
+function fitTabs(row) {
+  const update = () => {
+    const more = row.scrollWidth - row.clientWidth;
+    row.classList.toggle('fade-end', more > 2 && row.scrollLeft < more - 2);
+    row.classList.toggle('fade-start', more > 2 && row.scrollLeft > 2);
+  };
+  if (!tabRows.has(row)) {
+    tabRows.add(row);
+    row.addEventListener('scroll', update, { passive: true });
+    if ('ResizeObserver' in window) new ResizeObserver(update).observe(row);
+  }
+  const sel = row.querySelector('[aria-selected="true"]');
+  if (sel && row.scrollWidth > row.clientWidth) {
+    const left = sel.offsetLeft - row.offsetLeft;
+    if (left < row.scrollLeft || left + sel.offsetWidth > row.scrollLeft + row.clientWidth) row.scrollLeft = left - 8;
+  }
+  update();
+}
+function startTabs() {
+  const main = document.querySelector('main') || document.body;
+  main.querySelectorAll('.tabs').forEach(fitTabs);
+  new MutationObserver((list) => {
+    const rows = new Set();
+    for (const m of list) {
+      const t = m.target.nodeType === 1 && m.target.closest('.tabs');
+      if (t) rows.add(t);
+      m.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.matches('.tabs')) rows.add(n); n.querySelectorAll('.tabs').forEach((r) => rows.add(r)); } });
+    }
+    rows.forEach(fitTabs);
+  }).observe(main, { childList: true, subtree: true });
+}
+
 // ---------- Press feedback ----------
 // A soft gold ripple from the point you touched, on buttons and tappable cards.
 function startRipples() {
@@ -102,5 +138,5 @@ function startRipples() {
 export function startMotion() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go, { once: true });
   else go();
-  function go() { startReveal(); startRipples(); }
+  function go() { startReveal(); startRipples(); startTabs(); }
 }

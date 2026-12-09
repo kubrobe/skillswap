@@ -41,10 +41,9 @@ if (gaps.length) {
 
 // ---- MongoDB: activity events (aggregation pipelines) ----
 const act = await api('GET', '/api/stats/activity');
-main.append(sectionTitle('Community activity · last 30 days', 'pulse'));
-if (!act.enabled) {
-  main.append(emptyState('database', 'Activity statistics are off', 'MongoDB is not connected on this server, so this part is switched off.'));
-} else {
+// Without MongoDB on this server the whole section is left out (a "switched off" box looked broken to visitors)
+if (act.enabled) {
+  main.append(sectionTitle('Community activity · last 30 days', 'pulse'));
   const total = act.byType.reduce((s, r) => s + r.events, 0);
   const top = (rows, key = 'events') => (rows.length ? rows[0][key] : 1);
   aside.append(h('div', { class: 'stat-grid' }, statTile('bolt', total, 'events'), statTile('phone', act.byDevice.length, 'kinds of device')));
