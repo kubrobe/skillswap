@@ -4,7 +4,7 @@ Trade skills, not bills. SkillSwap is a mobile-first website where members offer
 
 Course project for Big Data (database-backed website), later extended for a university hackathon.
 
-**Live site:** https://skillswap.abuadmin.com (free hosting: the first page load after a quiet period can take up to a minute while the server wakes up)
+**Live site:** https://skillswap.abuadmin.site (free hosting: the first page load after a quiet period can take up to a minute while the server wakes up)
 
 **Stack:** Node.js + Express (server), PostgreSQL on Supabase (database), plain HTML/CSS/JavaScript (pages, no framework). MongoDB is optional (reviews and activity statistics).
 
